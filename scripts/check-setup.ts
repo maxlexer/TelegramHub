@@ -48,15 +48,17 @@ await check("Database", async () => {
   const internal = await repo.configGet(internalKey(config.teamGroupId));
   return internal ? `reachable, Internal topic ${internal}` : "reachable, Internal topic not created yet";
 });
+// Trimmed: a stray space in .env would otherwise break both checks below.
+const workerUrl = process.env.WORKER_URL?.trim().replace(/\/$/, "");
 await check("Worker", async () => {
-  const base = process.env.WORKER_URL?.replace(/\/$/, "");
+  const base = workerUrl;
   ensure(base, "WORKER_URL is empty in .env");
-  ensure((await fetch(`${base}/health`)).ok, "/health does not answer");
+  ensure((await fetch(`${base}/health`)).ok, "/health failed: the Worker is down or its configuration is invalid (check the Worker logs)");
   return base;
 });
 await check("Webhook", async () => {
   const info = await api.getWebhookInfo();
-  const expected = `${process.env.WORKER_URL?.replace(/\/$/, "")}/webhook/${config.webhookPathToken}`;
+  const expected = `${workerUrl}/webhook/${config.webhookPathToken}`;
   ensure(info.url === expected, "not set to this Worker. Run npm run webhook:set");
   const missing = ALLOWED_UPDATES.filter((u) => !info.allowed_updates?.includes(u));
   ensure(missing.length === 0, `missing update types: ${missing.join(", ")}`);
