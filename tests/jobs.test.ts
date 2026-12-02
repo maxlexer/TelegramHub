@@ -2,6 +2,8 @@ import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { CLOSE_NOTICE, closeExpired } from "../src/jobs/close-expired";
 import { runScheduled } from "../src/jobs/scheduled";
 import worker from "../src/index";
+import { SUBREQUEST_LIMIT } from "../src/relay/budget";
+import { handleBusinessMessage } from "../src/relay/inbound";
 import { TelegramError } from "../src/telegram/port";
 import { CUSTOMER, GROUP, NOW, customerMessage, testEnv } from "./helpers/fixtures";
 import { createWorld, type World } from "./helpers/world";
@@ -43,6 +45,17 @@ describe("scheduled jobs", () => {
     expect(w.tg.ops("reopenTopic")).toEqual([[GROUP, thread]]);
   });
 
+  it("leaves topics it cannot afford to close for the next run", async () => {
+    await w.arrive();
+    await handleBusinessMessage(customerMessage({ chat: { id: 602, type: "private" }, from: { id: 602, is_bot: false, first_name: "B" } }), w.deps);
+    w.clock = NOW + 86_400;
+    // One lookup plus one close of up to 4 leaves 2: too few for the second customer.
+    await closeExpired(w.invocation(7));
+    expect(w.tg.ops("closeTopic")).toHaveLength(1);
+    await closeExpired(w.invocation());
+    expect(w.tg.ops("closeTopic")).toHaveLength(2);
+  });
+
   it("forgets a topic the team deleted", async () => {
     await w.arrive();
     w.clock = NOW + 86_400;
@@ -57,6 +70,22 @@ describe("scheduled jobs", () => {
     expect(relayed()).toEqual([]);
     await runScheduled(at(10, 6), w.deps);
     expect(relayed()).toEqual(["q1"]);
+  });
+
+  it("keeps a retry run under 50 subrequests with four new customers waiting", async () => {
+    const chats = [601, 602, 603, 604];
+    for (const [i, chat] of chats.entries()) {
+      const msg = customerMessage({
+        chat: { id: chat, type: "private" }, from: { id: chat, is_bot: false, first_name: `C${i}` }, text: `q${i}`,
+      });
+      await w.deps.repo.enqueueUpdate(100 + i, `c:${chat}`, { update_id: 100 + i, business_message: msg }, w.clock);
+    }
+    const first = w.invocation();
+    await runScheduled(at(10, 6), first);
+    expect(first.budget.used()).toBeLessThanOrEqual(SUBREQUEST_LIMIT);
+    // Whatever did not fit is picked up by the next run.
+    await runScheduled(at(10, 7), w.invocation());
+    expect(relayed().sort()).toEqual(["q0", "q1", "q2", "q3"]);
   });
 
   it("purges once a day", async () => {

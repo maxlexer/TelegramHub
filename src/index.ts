@@ -3,6 +3,7 @@ import { Repo } from "./db/repo";
 import { supabaseRpc } from "./db/supabase";
 import { runScheduled } from "./jobs/scheduled";
 import { consoleLogger } from "./log";
+import { createMeter } from "./relay/budget";
 import type { Deps } from "./relay/deps";
 import { createTelegram } from "./telegram/api";
 import { describeError } from "./telegram/port";
@@ -12,10 +13,13 @@ type Env = Record<string, unknown>;
 
 export function buildDeps(env: Env): Deps {
   const config = parseConfig(env);
+  // Built per fetch or scheduled invocation, so each gets its own count.
+  const budget = createMeter();
   return {
     config,
-    repo: new Repo(supabaseRpc(config.supabaseUrl, config.supabaseKey)),
-    tg: createTelegram(config.botToken),
+    repo: new Repo(budget.rpc(supabaseRpc(config.supabaseUrl, config.supabaseKey))),
+    tg: budget.telegram(createTelegram(config.botToken)),
+    budget,
     log: consoleLogger,
     now: () => Math.floor(Date.now() / 1000),
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),

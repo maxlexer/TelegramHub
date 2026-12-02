@@ -1,12 +1,14 @@
 import { DRAIN_LIMIT, drainChat } from "../queue/drain";
+import { UPDATE_RESERVE } from "../relay/budget";
 import type { Deps } from "../relay/deps";
 import { closeExpired } from "./close-expired";
 
 export async function retryDue(deps: Deps): Promise<void> {
-  let budget = DRAIN_LIMIT;
-  for (const key of await deps.repo.dueChatKeys(deps.now(), budget)) {
-    if (budget <= 0) break;
-    budget -= Math.max(1, await drainChat(key, deps, { limit: budget, busyWaits: 0 }));
+  let left = DRAIN_LIMIT;
+  for (const key of await deps.repo.dueChatKeys(deps.now(), left)) {
+    // Several new customers in one run would otherwise exceed the subrequest limit.
+    if (left <= 0 || deps.budget.remaining() < UPDATE_RESERVE) break;
+    left -= Math.max(1, await drainChat(key, deps, { limit: left, busyWaits: 0 }));
   }
 }
 

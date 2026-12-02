@@ -1,3 +1,4 @@
+import { UPDATE_RESERVE } from "../relay/budget";
 import type { Deps } from "../relay/deps";
 import { alertInternal } from "../relay/internal";
 import { describeError, isRateLimit } from "../telegram/port";
@@ -6,8 +7,8 @@ import { dispatch } from "./dispatch";
 
 export const MAX_ATTEMPTS = 5;
 /**
- * Updates per invocation. The free plan allows 50 subrequests per invocation and
- * one update costs at most about 13, so 4 plus the waits below stays under it.
+ * Updates per invocation, an upper bound. The real limit is the subrequest budget:
+ * a new update starts only while UPDATE_RESERVE subrequests are left (see budget.ts).
  */
 export const DRAIN_LIMIT = 4;
 /** A webhook that finds its chat busy waits and takes over, using its own budget. */
@@ -27,10 +28,11 @@ export async function drainChat(
   deps: Deps,
   { limit = DRAIN_LIMIT, busyWaits = BUSY_WAITS } = {},
 ): Promise<number> {
-  const { repo, now, log, sleep } = deps;
+  const { repo, now, log, sleep, budget } = deps;
   let claimed = 0;
   let waits = 0;
-  while (claimed < limit) {
+  // Dying mid-update (say after creating a topic, before storing it) would duplicate work.
+  while (claimed < limit && budget.remaining() >= UPDATE_RESERVE) {
     const job = await repo.claimNext(chatKey, now());
     if (!job) break;
     if ("busy" in job) {

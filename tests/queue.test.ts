@@ -1,5 +1,6 @@
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { BUSY_WAITS, DRAIN_LIMIT, MAX_ATTEMPTS, drainChat } from "../src/queue/drain";
+import { UPDATE_RESERVE } from "../src/relay/budget";
 import { TelegramError } from "../src/telegram/port";
 import { handleWebhook } from "../src/webhook";
 import { CUSTOMER, GROUP, customerMessage, teamMessage, testConfig } from "./helpers/fixtures";
@@ -99,6 +100,27 @@ describe("drainChat", () => {
     w.tg.calls = [];
     expect(await drainChat(`t:${thread}`, w.deps)).toBe(DRAIN_LIMIT);
     expect(w.dbCalls + w.tg.calls.length + BUSY_WAITS).toBeLessThanOrEqual(45);
+  });
+
+  it("fits the costliest single update in the reserve", async () => {
+    // A new customer on a connection we never stored, before the Internal topic exists.
+    await enqueue(1, "q1");
+    const deps = w.invocation();
+    expect(await drainChat(KEY, deps)).toBe(1);
+    // The last claim finds the queue empty and is not part of the update.
+    expect(deps.budget.used() - 1).toBeLessThanOrEqual(UPDATE_RESERVE);
+  });
+
+  it("starts no update it might not finish within the invocation's budget", async () => {
+    await w.arrive();
+    for (let i = 1; i <= DRAIN_LIMIT; i++) await enqueue(i, `q${i}`);
+    const deps = w.invocation(UPDATE_RESERVE + 5);
+    expect(await drainChat(KEY, deps)).toBe(1);
+    expect(relayed()).toEqual(["q1"]);
+    expect(deps.budget.used()).toBeLessThanOrEqual(UPDATE_RESERVE + 5);
+    // The rest waits for the next invocation.
+    expect(await drainChat(KEY, w.invocation())).toBe(DRAIN_LIMIT - 1);
+    expect(relayed()).toEqual(["q1", "q2", "q3", "q4"]);
   });
 
   it("stops at a failure so nothing overtakes, then retries after the backoff", async () => {
