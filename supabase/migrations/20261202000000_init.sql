@@ -113,17 +113,19 @@ begin
   return jsonb_build_object('update_id', v.update_id, 'payload', v.payload, 'attempts', v.attempts);
 end $$;
 
-create function public.th_complete_update(p_update_id bigint)
+-- Fenced to the claim: a worker whose lease expired (and whose update was
+-- reclaimed, so attempts moved on) can no longer complete or fail it.
+create function public.th_complete_update(p_update_id bigint, p_attempts int)
 returns jsonb language plpgsql set search_path = '' as $$
 begin
   update public.th_inbound_updates
     set status = 'done', payload = null, locked_until = null, last_error = null
-    where update_id = p_update_id;
+    where update_id = p_update_id and status = 'processing' and attempts = p_attempts;
   return null;
 end $$;
 
 create function public.th_fail_update(
-  p_update_id bigint, p_error text, p_retry_at bigint, p_count_attempt boolean, p_max_attempts int)
+  p_update_id bigint, p_attempts int, p_error text, p_retry_at bigint, p_count_attempt boolean, p_max_attempts int)
 returns jsonb language plpgsql set search_path = '' as $$
 declare v_status text;
 begin
@@ -133,7 +135,7 @@ begin
         next_attempt_at = to_timestamp(p_retry_at),
         locked_until = null,
         last_error = left(p_error, 200)
-    where update_id = p_update_id
+    where update_id = p_update_id and status = 'processing' and attempts = p_attempts
     returning status into v_status;
   return jsonb_build_object('dead', coalesce(v_status = 'dead', false));
 end $$;
@@ -387,7 +389,9 @@ declare v_messages int; v_updates int;
 begin
   delete from public.th_messages where created_at < to_timestamp(p_now - 90 * 86400);
   get diagnostics v_messages = row_count;
-  delete from public.th_inbound_updates where received_at < to_timestamp(p_now - 7 * 86400);
+  -- Only finished updates: a pending or processing one is still owed work.
+  delete from public.th_inbound_updates
+    where status in ('done', 'dead') and received_at < to_timestamp(p_now - 7 * 86400);
   get diagnostics v_updates = row_count;
   return jsonb_build_object('messages', v_messages, 'updates', v_updates);
 end $$;
@@ -415,5 +419,18 @@ begin
   loop
     execute format('revoke execute on function %s from public, anon, authenticated', f.signature);
     execute format('grant execute on function %s to service_role', f.signature);
+  end loop;
+end $$;
+
+-- Identity sequences get Supabase's default grants; take them back too.
+do $$
+declare s record;
+begin
+  for s in
+    select n.nspname, c.relname from pg_class c
+    join pg_namespace n on n.oid = c.relnamespace
+    where n.nspname = 'public' and c.relkind = 'S' and c.relname like 'th\_%'
+  loop
+    execute format('revoke all on sequence %I.%I from anon, authenticated', s.nspname, s.relname);
   end loop;
 end $$;

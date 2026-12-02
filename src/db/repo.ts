@@ -87,12 +87,17 @@ export class Repo {
   claimNext(chatKey: string, now: number) {
     return this.call<Claim | null>("th_claim_next", { p_chat_key: chatKey, p_now: now });
   }
-  async completeUpdate(updateId: number) {
-    await this.call("th_complete_update", { p_update_id: updateId });
+  /** attempts is the value the claim returned: a stale worker changes nothing. */
+  async completeUpdate(updateId: number, attempts: number) {
+    await this.call("th_complete_update", { p_update_id: updateId, p_attempts: attempts });
   }
-  failUpdate(updateId: number, error: string, retryAt: number, countAttempt: boolean, maxAttempts: number) {
+  /** Returns {dead: false} and changes nothing when the claim is stale. */
+  failUpdate(
+    updateId: number, attempts: number, error: string, retryAt: number, countAttempt: boolean, maxAttempts: number,
+  ) {
     return this.call<{ dead: boolean }>("th_fail_update", {
-      p_update_id: updateId, p_error: error, p_retry_at: retryAt, p_count_attempt: countAttempt, p_max_attempts: maxAttempts,
+      p_update_id: updateId, p_attempts: attempts, p_error: error, p_retry_at: retryAt,
+      p_count_attempt: countAttempt, p_max_attempts: maxAttempts,
     });
   }
   dueChatKeys(now: number, limit: number) {

@@ -8,8 +8,17 @@ const MIGRATIONS = join(process.cwd(), "supabase", "migrations");
 /** A real Postgres in memory, running the real migrations. */
 export async function createTestDb() {
   const db = new PGlite();
-  // Supabase provides these roles; plain Postgres does not.
-  await db.exec("create role anon; create role authenticated; create role service_role bypassrls;");
+  // Recreate what Supabase provides before the migrations run, including its
+  // default grants (which the migration must then take back).
+  await db.exec(`
+    create role anon nologin;
+    create role authenticated nologin;
+    create role service_role nologin bypassrls;
+    grant usage on schema public to anon, authenticated, service_role;
+    alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
+    alter default privileges in schema public grant all on sequences to anon, authenticated, service_role;
+    alter default privileges in schema public grant all on functions to anon, authenticated, service_role;
+  `);
   for (const file of readdirSync(MIGRATIONS).sort()) {
     await db.exec(readFileSync(join(MIGRATIONS, file), "utf8"));
   }
