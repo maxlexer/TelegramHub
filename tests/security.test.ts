@@ -29,13 +29,36 @@ describe("webhook authentication", () => {
     ["a wrong secret", { secret: "nope" }, 401],
     ["a missing secret", { secret: "" }, 401],
     ["an oversize body", { body: "x".repeat(MAX_BODY_BYTES + 1) }, 413],
-    ["broken JSON", { body: "{" }, 400],
   ])("rejects %s", async (_name, over, status) => {
     expect(await readWebhookRequest(request(over), testConfig)).toEqual({ ok: false, status });
   });
 
   it("acknowledges but ignores a shape it does not understand", async () => {
-    expect(await readWebhookRequest(request({ body: '{"update_id":"x"}' }), testConfig)).toEqual({ ok: true, update: null });
+    expect(await readWebhookRequest(request({ body: '{"update_id":"x"}' }), testConfig)).toEqual({
+      ok: true,
+      update: null,
+      dropped: { updateId: null, issuePath: "update_id" },
+    });
+  });
+
+  it("reports a dropped update with its id and issue path, never its text", async () => {
+    const body = JSON.stringify({
+      update_id: 7,
+      message: { message_id: 1, date: 1, text: "SECRET-TEXT-123", chat: "broken" },
+    });
+    const result = await readWebhookRequest(request({ body }), testConfig);
+    expect(result).toMatchObject({ ok: true, update: null, dropped: { updateId: 7 } });
+    if (!result.ok || !result.dropped) throw new Error("expected a dropped update");
+    expect(result.dropped.issuePath).not.toBe("");
+    expect(JSON.stringify(result)).not.toContain("SECRET-TEXT-123");
+  });
+
+  it("acknowledges broken JSON as dropped with issuePath json", async () => {
+    expect(await readWebhookRequest(request({ body: "{" }), testConfig)).toEqual({
+      ok: true,
+      update: null,
+      dropped: { updateId: null, issuePath: "json" },
+    });
   });
 });
 
