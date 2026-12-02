@@ -1,6 +1,7 @@
 # Secrets: never commit
 .env
 .env.*
+!.env.example
 .dev.vars
 .dev.vars.*
 *.pem
@@ -14,6 +15,7 @@ coverage/
 
 # Local tooling output
 graphify-out/
+.spike-state.json
 .claude/settings.local.json
 
 # OS / editor

@@ -1,0 +1,36 @@
+{
+  "name": "telegramhub",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "deploy": "wrangler deploy",
+    "discover": "tsx --env-file=.env scripts/discover-ids.ts",
+    "spike": "tsx --env-file=.env scripts/spikes.ts",
+    "secrets:push": "tsx --env-file=.env scripts/push-secrets.ts",
+    "webhook:set": "tsx --env-file=.env scripts/set-webhook.ts",
+    "check": "tsx --env-file=.env scripts/check-setup.ts"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.120.0",
+    "grammy": "^1.48.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261201.1",
+    "@electric-sql/pglite": "^0.6.1",
+    "@types/node": "^24.19.4",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.170.0"
+  },
+  "allowScripts": {
+    "esbuild": true,
+    "workerd": true
+  },
+  "overrides": {
+    "ws": "^8.22.3"
+  }
+}

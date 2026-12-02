@@ -1,13 +1,15 @@
 # TelegramHub — Design Spec
 
-Status: **Draft for owner review** · 2026-12-02 · Backend only (no website, no UI)
-Repo: https://github.com/maxlexer/TelegramHub · Host: Cloudflare Workers · DB: Supabase Hobby (Singapore)
+Status: **Revision 2** · 2026-12-03 · Backend only (no website, no UI)
+Repo: https://github.com/maxlexer/TelegramHub · Host: Cloudflare Workers · DB: Supabase (owner's existing project)
 
 ## 1. Goal
 
 Customers message the owner's real Telegram account. A Telegram Business chatbot (our bot, via webhook) receives those messages and mirrors each customer into their own **forum topic** in a private team group. The 4-person team chats inside the topic. Everything they write there is sent back to the customer **from the owner's account**, not from the bot's name. A friendly **Internal** topic lets the team help each other. No chat commands are needed anywhere.
 
 Everything in this document ships in one release. There is no "version 2".
+
+**Changes in revision 2:** no second bot (testing happens on a disposable group in test mode); the owner's existing Supabase project is used; Telegram moved `can_reply` into `rights`; processing is a per-chat ordered queue; cron runs every minute. See §14.
 
 ## 2. Scope
 
@@ -34,11 +36,12 @@ Everything in this document ships in one release. There is no "version 2".
 | Fact | Source / status |
 |---|---|
 | Business bot acts on the owner's behalf by passing `business_connection_id` on send/edit calls | Telegram docs, confirmed |
-| `can_reply`: "sending and editing messages in private chats with incoming messages in the last 24 hours" | core.telegram.org/bots/features, confirmed |
+| `BusinessConnection.rights.can_reply`: "the bot can send and edit messages in the private chats that had incoming messages in the last 24 hours". There is no top-level `can_reply` any more | core.telegram.org/bots/api, checked 2026-12-02 |
+| Outgoing messages sent on the account's behalf carry `sender_business_bot`; away/greeting messages carry `is_from_offline` | Bot API, summary read; verified in Spike S2 |
 | Connecting a business bot does not require Premium | Telegram API docs says so; **owner confirmed** the Chatbots menu works for them |
 | A business bot cannot forward or copy messages from the business chat | grammY business guide |
 | grammY exposes `business_message`, `edited_business_message`, `deleted_business_messages`, `business_connection` | grammY docs, confirmed |
-| grammY Cloudflare adapter `cloudflare-mod`; `secretToken` option; Telegram sends `X-Telegram-Bot-Api-Secret-Token` | grammY docs + Bot API |
+| Telegram sends `X-Telegram-Bot-Api-Secret-Token` on every webhook call | Bot API |
 | `createForumTopic` / `closeForumTopic` / `reopenForumTopic` need a forum-enabled supergroup and bot admin with *manage topics* | Not yet read in docs — verified in Spike S5 |
 
 Anything marked unverified is covered by a spike in §13 that runs **before** feature work.
@@ -51,8 +54,8 @@ Customer (Telegram, real account)
         ▼
  Telegram ──webhook (HTTPS, secret header)──▶ Cloudflare Worker "telegramhub"
         ▲                                        │ fetch(): verify → store update → ack 200
-        │ send/edit/close/reopen (Bot API)       │ waitUntil(): process update
-        │                                        │ scheduled(): every 5 min
+        │ send/edit/close/reopen (Bot API)       │ waitUntil(): drain that chat's queue
+        │                                        │ scheduled(): every minute
         └────────────────────────────────────────┤
                                                  ▼
                                       Supabase Postgres (RLS on)
@@ -66,54 +69,53 @@ Team group (forum supergroup)
 One Worker, TypeScript, grammY. Smart Placement enabled so the Worker runs near the Supabase region.
 
 ### Module layout (each file one purpose)
-- `src/index.ts` — `fetch` (webhook + `/health`) and `scheduled` entry points only.
-- `src/security/` — webhook auth (constant-time compare), payload size cap, schema guards (zod).
-- `src/telegram/` — grammY bot factory, Bot API wrapper, message-type mapper (`kind` → send method).
-- `src/relay/inbound.ts` — customer → topic. `src/relay/outbound.ts` — topic → customer. `src/relay/edits.ts`.
-- `src/db/` — Supabase client + one function per query/RPC. No SQL outside this folder and `supabase/migrations/`.
-- `src/jobs/` — `closeExpired`, `retryFailed`, `purge`.
-- `supabase/migrations/` — versioned SQL. `scripts/` — `set-webhook`, `check-setup`.
+- `src/index.ts` — `fetch` (webhook + `/health`) and `scheduled` entry points. `src/webhook.ts` — verify, store, answer.
+- `src/security/` — constant-time compare, webhook authentication, payload size cap.
+- `src/telegram/` — zod schemas, routing, content mapper, `TelegramPort` interface and its grammY implementation (only grammY's `Api` class and types are used; no `Bot`/webhook adapter, because we acknowledge before processing).
+- `src/relay/` — `inbound`, `outbound`, `edits`, `topics`, `team`, `connection`, `internal`.
+- `src/queue/` — per-chat ordered processing. `src/jobs/` — close expired topics, retry, purge.
+- `src/db/` — one method per SQL function. All SQL lives in `supabase/migrations/`.
+- `scripts/` — `discover-ids`, `spikes`, `push-secrets`, `set-webhook`, `check-setup`.
 
-## 5. Data model (Supabase, RLS enabled on every table, **no policies**)
+## 5. Data model (RLS enabled on every table, **no policies**)
 
-The Worker uses the Supabase secret (service-role) key. The anon key is never used or exposed, so the public API sees nothing.
+The Worker uses the Supabase secret key. The publishable/anon key is never used. Tables and functions are prefixed `th_` so they cannot collide with anything already in the existing project. `anon` and `authenticated` have no table or function privileges.
 
 | Table | Key columns |
 |---|---|
-| `app_config` | `key` pk, `value` — holds `internal_thread_id` |
-| `business_connections` | `id` pk (business_connection_id), `owner_user_id`, `owner_chat_id`, `can_reply`, `is_enabled`, `updated_at` |
-| `customers` | `id` uuid pk, `business_connection_id`, `chat_id`, `telegram_user_id`, `first_name`, `last_name`, `username`, `language_code`, `thread_id` (unique), `topic_state` (`creating`/`open`/`closed`), `last_inbound_at`, `window_expires_at`, `info_message_id`, `created_at`; unique(`business_connection_id`,`chat_id`) |
-| `messages` | `id` bigserial pk, `customer_id` fk, `direction` (`in`/`out`/`owner_phone`), `customer_msg_id`, `group_msg_id`, `sender_telegram_id`, `kind`, `text`, `file_id`, `status` (`sent`/`failed`/`dropped`), `error`, `created_at`; unique(`customer_id`,`customer_msg_id`), unique(`group_msg_id`) |
-| `inbound_updates` | `update_id` pk, `payload` jsonb (nulled when done), `status` (`pending`/`done`/`failed`), `attempts`, `next_attempt_at`, `last_error`, `received_at` |
+| `th_app_config` | `key` pk, `value` — holds `internal_thread_id:<group>` |
+| `th_business_connections` | `id` pk, `owner_user_id`, `owner_chat_id`, `can_reply`, `is_enabled` |
+| `th_customers` | `id`, `group_id`, `business_connection_id`, `chat_id`, profile fields, `thread_id`, `topic_state`, `last_inbound_at`, `window_expires_at`; unique(`group_id`,`chat_id`), unique(`group_id`,`thread_id`) |
+| `th_messages` | `customer_id`, `direction` (`in`/`out`/`owner_phone`), `customer_msg_id`, `group_msg_id`, `kind`, `text`, `file_id`, `status` (`sending`/`sent`/`failed`/`dropped`); unique(`customer_id`,`customer_msg_id`), unique(`customer_id`,`group_msg_id`) |
+| `th_inbound_updates` | `update_id` pk, `chat_key`, `payload` (nulled when done), `status` (`pending`/`processing`/`done`/`failed`/`dead`), `attempts`, `next_attempt_at`, `locked_until` |
 
 Rules:
-- `customers` creation goes through one RPC (`claim_customer`) that upserts and returns the row, so two simultaneous first messages cannot create two topics (state `creating` is the lock).
-- `messages` stores the **message-ID pairs** that make reply threading, edits and echo detection work.
-- Indexes: `customers(thread_id)`, `customers(topic_state, window_expires_at)`, `messages(customer_id, created_at)`, `inbound_updates(status, next_attempt_at)`.
-- Retention: `messages` 90 days; `inbound_updates` rows 7 days; payload nulled on success.
-- Hobby limits (500 MB) are fine: rows are text and `file_id` strings only.
+- Customers are keyed by group and chat, not by connection id, so reconnecting the bot reuses the topic. Keying by group also keeps test-group records apart from live ones.
+- Every database access is one SQL function call, which keeps subrequests low and lets tests run the real SQL in an in-memory Postgres (PGlite).
+- Retention: messages 90 days; update rows 7 days; payload nulled on success.
 
 ## 6. Flows
 
 ### 6.1 Every webhook request
-1. Method POST, path `/webhook/<WEBHOOK_PATH_TOKEN>`, header `X-Telegram-Bot-Api-Secret-Token` equal to `WEBHOOK_SECRET` (constant-time), body ≤ 1 MB, JSON. Otherwise 404/401 with no detail.
-2. Insert into `inbound_updates` with `update_id` as pk. Conflict means Telegram retried: ack and stop.
-3. Return `200` immediately; `ctx.waitUntil(process(update))`.
-4. On success mark `done` and null the payload. On error mark `failed`, set `next_attempt_at`; the cron retries (§6.5). A Telegram 429 uses its `retry_after`.
+1. POST to `/webhook/<WEBHOOK_PATH_TOKEN>` with the secret header (both compared in constant time), body ≤ 1 MB, JSON. Otherwise 404/401/413/400 with no body.
+2. Route it. Irrelevant updates are acknowledged and **never stored**: other groups, service messages, other bots, Telegram's service chat (777000, it carries login codes) and, in test mode, every customer not on `ALLOWED_CUSTOMER_IDS`.
+3. Insert into `th_inbound_updates` (`update_id` pk) with a `chat_key`. A duplicate is acknowledged and stops.
+4. Return `200`, then `ctx.waitUntil` drains that chat's queue: one update at a time, oldest first, at most 4 per invocation. A second webhook that finds the chat busy waits briefly and takes over.
+5. A failure stops that chat's queue (nothing overtakes) and backs off 15/60/120/300 s. A 429 uses `retry_after` and does not count as an attempt. After 5 attempts the update is marked `dead` and Internal is alerted once.
 
 ### 6.2 Customer → team (`business_message`)
-Ignore unless: private chat, `business_connection_id` is the known one, `owner_user_id` matches config, sender is not the bot.
-1. If the sender is the owner: this is either our own echo (found in `messages` by id → skip) or the owner typing on their phone → mirror into the topic as "📱 Sent from owner's phone" (direction `owner_phone`). Does not refresh the 24 h window.
-2. Otherwise `claim_customer`. Set `last_inbound_at = message.date`, `window_expires_at = +24 h`.
-3. New customer → create topic `Name (@username)`, post and pin an **info card** (name, username, user id, language, first seen), then alert in Internal: "🆕 New customer: Name — [open topic]".
+Ignore unless: private chat, the connection belongs to `OWNER_USER_ID` (looked up with `getBusinessConnection` if unknown), the message was not sent by our bot (`sender_business_bot`), and the other party is not a bot.
+1. If the sender is the owner: mirror into the topic as "📱 Sent from owner's phone" (or "🤖 Automatic reply"), direction `owner_phone`. Does not refresh the 24 h window. A person the owner writes to first gets a topic only once they answer.
+2. Otherwise upsert the customer. `window_expires_at` = `message.date` + 24 h and never moves backwards.
+3. New customer (or a topic the team deleted) → create topic `Name (@username)`, post and pin an **info card** (name, username, user id, language, first seen), then alert in Internal: "🆕 New customer: Name — [open topic]".
 4. Closed topic → `reopenForumTopic`, set `open`.
 5. Relay the content (§7) into the topic with `message_thread_id`. If the customer replied to something, set `reply_parameters` to the mirrored group message (looked up in `messages`).
 6. Store the ID pair.
 
 ### 6.3 Team → customer (`message` in the team group)
-Ignore unless: `chat.id == TEAM_GROUP_ID`, `message_thread_id` present, not the Internal topic, sender not a bot, and (if `TEAM_USER_IDS` is set) sender is on the list. Look up the customer by `thread_id`; none means ignore.
+Ignore unless: `chat.id == TEAM_GROUP_ID`, `message_thread_id` present, not the Internal topic, sender not a bot, and (unless `TEAM_USER_IDS` is `*`) sender is on the list. An anonymous admin gets a note explaining why nothing was sent. Look up the customer by `thread_id`; none means ignore.
 1. **Window guard:** `now ≥ window_expires_at − 2 min` → do not send. React 👎 to the team message and post "Not sent — customer hasn't written in 24 h. This topic reopens when they do." (`status=dropped`).
-2. Send via the business connection (`business_connection_id`, `chat_id = customer.chat_id`), by `file_id` for files. Team reply-to maps to the customer's original message when known.
+2. Reserve a `sending` row, then send via the business connection, by `file_id` for files. Team reply-to maps to the customer's original message when known. Delivery is **at most once**: if the outcome is unknown the team is told to check, and nothing is resent automatically.
 3. Success → react 👍, store ID pair with sender id. Telegram rejection (window, blocked, `can_reply` off) → 👎 plus a short generic note; details only in logs.
 
 ### 6.4 Edits, deletes, connection changes
@@ -122,13 +124,13 @@ Ignore unless: `chat.id == TEAM_GROUP_ID`, `message_thread_id` present, not the 
 - `edited_message` in a customer topic (by a teammate) → edit the customer's copy via the business connection (text/caption only; within the window).
 - `business_connection` update → upsert; if disabled or `can_reply` false → alert in Internal: "⚠️ Business connection changed — replies are off."
 
-### 6.5 Scheduled job (cron `*/5 * * * *`)
-1. **closeExpired:** `topic_state='open'` and `window_expires_at <= now` → post a silent "🔒 24 h window closed — topic reopens when the customer writes", `closeForumTopic`, set `closed`. Batch ≤ 20 per run (subrequest budget).
-2. **retryFailed:** reprocess `inbound_updates` with `status in (pending,failed)`, `attempts < 5`, `next_attempt_at <= now`, oldest first, batch ≤ 10. After 5 failures alert Internal once.
-3. **purge:** daily, delete expired `messages` and old `inbound_updates`.
-The cron also touches the DB every 5 minutes, which keeps a Hobby project from auto-pausing.
+### 6.5 Scheduled job (cron `* * * * *`)
+1. Every 5th minute, **closeExpired:** open topics past their window get a silent "🔒 24 h window closed — topic reopens when the customer writes", then `closeForumTopic`. Batch ≤ 12. If the customer wrote meanwhile, reopen.
+2. Other minutes, **retry:** drain chats whose oldest unfinished update is due.
+3. Daily at 20:01 UTC, **purge**.
+The cron touches the database every minute, which keeps a free project from auto-pausing.
 
-A closed topic keeps its history; only members can no longer post. The team should be **regular members**; admins (and the group owner) can still post in closed topics, which §6.3 guards against.
+A closed topic keeps its history. The team should be **regular members**; admins can still post in closed topics, which §6.3 guards against.
 
 ## 7. Message type map
 
@@ -141,24 +143,22 @@ A closed topic keeps its history; only members can no longer post. The team shou
 | poll, game, invoice, anything else | placeholder text "[unsupported: poll]" |
 
 ## 8. Reliability
-
-- **Idempotent:** `update_id` pk plus unique message-ID pairs. Re-delivery never double-sends.
-- **Durable:** the update is stored before the ack; a crash after the ack is recovered by the cron.
-- **Flood guard:** > 30 messages/min from one customer → relay stops for that minute, one alert to Internal. (Telegram caps a group around 20 messages/min, so bursts queue through retries.)
-- **Rate limits:** honour 429 `retry_after`; relays that fail stay in `inbound_updates` and retry.
-- **Cloudflare limits:** per update ≈ 3 Supabase calls (RPCs fold several steps into one) + 2–4 Telegram calls, under the 50-subrequest free-plan cap. Free plan allows 100k requests/day, ample for a 4-person team. If volume ever grows, Workers Paid ($5/month) lifts the limits with no code change.
-- **Capacity:** per-customer data is a few KB; thousands of customers fit in the 500 MB Hobby DB.
+- **Idempotent:** `update_id` pk plus unique message-ID pairs.
+- **Durable:** the update is stored before the ack; the cron recovers anything left behind.
+- **Ordered:** one queue per customer and per topic.
+- **Flood guard:** past 30 relayed messages a minute from one customer, further ones are skipped (they remain in the owner's Telegram) and Internal is alerted once a minute.
+- **Cloudflare free plan:** at most 4 updates per invocation keeps each under 50 subrequests (covered by a test). Workers Paid ($5/month) lifts the limits if volume grows.
 
 ## 9. Security (OWASP Top 10 + the notebook's Security checklists)
 
 | Area | Control |
 |---|---|
-| A01 Access control | Group id check, owner id check, connection id check, optional `TEAM_USER_IDS` allowlist, ignore all other chats; bot leaves any other group it is added to |
-| A02 Crypto / secrets | HTTPS only (Workers). Secrets only in `wrangler secret`: `BOT_TOKEN`, `WEBHOOK_SECRET`, `WEBHOOK_PATH_TOKEN`, `SUPABASE_SECRET_KEY`. `.dev.vars` git-ignored; never in chat or repo. Rotate immediately if leaked |
+| A01 Access control | Group id check, owner id check, connection ownership check, `TEAM_USER_IDS` allowlist, ignore all other chats; in live mode the bot leaves any other group it is added to |
+| A02 Crypto / secrets | HTTPS only (Workers). All settings live in the git-ignored `.env` and are copied to Cloudflare secrets with `npm run secrets:push` (stdin, never argv). Never in chat or repo. Rotate immediately if leaked |
 | A03 Injection | No string-built SQL: supabase-js/RPC with bound parameters only. User text is never used with `parse_mode`, so no markup injection |
 | A04 Insecure design | Threat model in this table; least privilege everywhere; durable, idempotent processing |
 | A05 Misconfiguration | RLS on all tables, zero policies; anon key unused; no debug routes; `/health` returns only `ok`; generic errors outward, detail only in internal logs |
-| A06 Components | Few deps (`grammy`, `zod`, `@supabase/supabase-js`), lockfile committed, `npm audit` in the checklist, Dependabot alerts on |
+| A06 Components | Few deps (`grammy`, `zod`, `@supabase/supabase-js`), lockfile committed, `npm audit` clean (an `overrides` entry pins a patched `ws` under the dev tooling), Dependabot alerts on |
 | A07 Authentication | Secret header (constant-time) **and** secret path token on the webhook; reject everything else |
 | A08 Integrity | Deploy from a clean checkout with the lockfile; migrations versioned in git |
 | A09 Logging | Structured logs: ids, kinds, status, error codes. **Never** message text, tokens, or payload dumps |
@@ -171,18 +171,16 @@ A closed topic keeps its history; only members can no longer post. The team shou
 Accepted risk: a customer's plain-text `@name` may ping a group member. Low impact, and stripping it would alter the message.
 
 ## 10. Cloudflare & Supabase setup
-
-- `wrangler.jsonc`: name `telegramhub`, `compatibility_date` pinned, cron `*/5 * * * *`, Smart Placement on, non-secret vars (`TEAM_GROUP_ID`, `OWNER_USER_ID`, `SUPABASE_URL`, `TEAM_USER_IDS` optional).
-- URL: `https://telegramhub.<account-subdomain>.workers.dev/webhook/<token>`. Registered with `setWebhook` (`secret_token`, `allowed_updates` = message, edited_message, business_connection, business_message, edited_business_message, deleted_business_messages, my_chat_member, `drop_pending_updates` false).
-- Supabase: new Hobby project, region ap-southeast-1 (Singapore), migrations applied from `supabase/migrations/`, advisors run afterwards (security + performance).
-- Deploy: `wrangler deploy` from the repo. The project folder is wired to `maxlexer/TelegramHub` on `main`.
+- `wrangler.jsonc`: name `telegramhub`, pinned `compatibility_date`, cron `* * * * *`, Smart Placement, observability on, preview URLs off. No `vars`: every setting is a secret pushed from `.env`.
+- Settings: `BOT_TOKEN`, `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `OWNER_USER_ID`, `TEAM_GROUP_ID`, `TEAM_USER_IDS`, `ALLOWED_CUSTOMER_IDS`, `WEBHOOK_SECRET`, `WEBHOOK_PATH_TOKEN`. `WORKER_URL` is used by scripts only.
+- URL: `https://telegramhub.<account-subdomain>.workers.dev/webhook/<token>`. `allowed_updates` = message, edited_message, business_connection, business_message, edited_business_message, deleted_business_messages, my_chat_member.
+- Supabase: the owner's existing project. Apply `supabase/migrations/`, then run the security and performance advisors. "RLS enabled, no policy" notices are intended.
 
 ## 11. Testing
-
-- Vitest. Pure logic (guards, window math, type mapper) tested directly; relays tested against a fake Telegram API and an in-memory repo interface.
-- RPC and migrations tested against a Supabase branch or local instance before production.
-- Test cases include: duplicate update, two simultaneous first messages, window just before/after 24 h, closed-topic reopen, echo of our own send, 429 retry, bad secret, oversize body, wrong group, unknown connection, edits and deletes, each message kind.
-- Manual end-to-end checklist in `docs/owner-gates.md` using the separate test bot.
+- Vitest. SQL functions and relays run against a real in-memory Postgres (PGlite) with the real migrations; Telegram is a fake. No Docker needed.
+- Covered: duplicate update, two simultaneous first messages, window edges, closed-topic reopen, echo of our own send, 429, unknown delivery, bad secret, oversize body, wrong group, foreign connection, edits and deletes, each message kind, test-mode filtering, subrequest budget.
+- **One bot only.** Real Telegram testing happens before go-live in **test mode**: `TEAM_GROUP_ID` is a disposable group, `ALLOWED_CUSTOMER_IDS` holds one tester, and the Chatbots setting in Telegram is limited to that tester's chat. A tester account other than the owner is required.
+- After go-live there is no separate environment. Trying changes on Telegram means returning to test mode, during which real customers are not relayed (their messages stay in the owner's Telegram).
 
 ## 12. Operational behaviour
 
@@ -190,7 +188,7 @@ Accepted risk: a customer's plain-text `@name` may ping a group member. Low impa
 - Alerts land in the Internal topic: connection changes, 5×-failed updates, flood detection.
 - `scripts/check-setup` verifies webhook info, group admin rights, topic support and table access, and prints what's wrong.
 
-## 13. Verification spikes (run first; any failure changes the design before building on it)
+## 13. Verification spikes (run early with `npm run spike`; any failure changes the design before deploying)
 
 - **S1** A business-chat `file_id` can be re-sent into the group topic, and a group `file_id` can be sent to the customer via `business_connection_id`.
 - **S2** Messages the owner sends from their phone arrive as business updates, and our own sends echo back (drives echo detection).
@@ -198,29 +196,32 @@ Accepted risk: a customer's plain-text `@name` may ping a group member. Low impa
 - **S4** `reply_parameters` works on business sends and edits through the connection work.
 - **S5** `createForumTopic` / `closeForumTopic` / `reopenForumTopic` behave as assumed; what a closed topic allows admins and members to do.
 - **S6** `setMessageReaction` with 👍/👎 is allowed for the bot in the group.
+- **S7** Sending into a deleted topic fails with "message thread not found" (drives topic re-creation).
 
-## 14. Decisions made by Claude (2026-12-02): owner may override any
+## 14. Decisions (owner may override any)
 
-| Decision | Why |
-|---|---|
-| Internal chat is a topic named "Internal" in the same group, created automatically | Fewer groups, no commands |
-| Any group member may reply, optional ID allowlist available | 4 trusted staff, invite-only group |
-| New Supabase project in Singapore | Closest to Cambodia; free |
-| `*.workers.dev` URL | No domain needed; Telegram only needs HTTPS |
-| Single bot, single business account, schema keyed by connection id | Matches need; extendable without migration pain |
-| Separate test bot recommended | Keeps live customers out of testing |
-| Messages logged 90 days | Useful history, bounded privacy exposure |
-| Edit in place + " ✏️ edited" instead of a separate note | Cleaner topic history |
-| Plain-text relay (no `parse_mode`) | Blocks markup injection |
-| English UI strings | Team language |
+| Decision | Why | By |
+|---|---|---|
+| No second bot; test on a disposable group in test mode | Owner's choice | Owner, 2026-12-03 |
+| Use the existing Supabase project, `th_` prefix | Owner has a project; avoids collisions | Owner / Claude |
+| Internal chat is a topic named "Internal" in the same group, created automatically | Fewer groups, no commands | Claude |
+| Any group member may reply, optional ID allowlist | Small trusted team, invite-only group | Claude |
+| `ALLOWED_CUSTOMER_IDS` must be set explicitly (`*` or a list) | A missing value must never mean "everyone" | Claude |
+| Team to customer is at most once; customer to team is at least once | A repeated message to a customer is worse than a repeated one to the team | Claude |
+| Cron every minute | Retries and queue leftovers recover within a minute | Claude |
+| `*.workers.dev` URL | No domain needed | Claude |
+| Messages logged 90 days | Useful history, bounded exposure | Claude |
+| Edit in place + " ✏️ edited" | Cleaner topic history | Claude |
+| Plain-text relay (no `parse_mode`) | Blocks markup injection | Claude |
+| English UI strings | Team language | Claude |
 
 ## 15. Owner gates (things only the owner can do)
-
-Tracked with checkboxes in `docs/owner-gates.md`: BotFather bot + Business Mode, test bot, forum supergroup + bot admin rights, connect the bot under Settings → Business → Chatbots **and exclude personal chats**, Cloudflare login/permissions for wrangler, Supabase project confirmation, setting secrets with `wrangler secret put`.
+Tracked in `docs/owner-gates.md`.
 
 ## 16. Risks
 
 - A customer silent for 24 h cannot be messaged by anyone (Telegram rule). The topic closes so nobody wastes a reply.
-- Connecting the bot gives it access to the chats you allow. Exclude family and personal chats in Telegram's chatbot settings or they will appear in the team group.
-- Telegram changes to Business bot rules could alter behaviour; spikes S1–S6 plus `check-setup` surface that quickly.
-- Free-plan Cloudflare CPU/subrequest limits are tight under heavy bursts; mitigated by batching and the paid-plan option.
+- Connecting the bot gives it access to the chats you allow. During testing allow only the tester's chat. At go-live exclude family and personal chats, or they will appear in the team group.
+- Anything else sharing the Supabase project's secret key can read these tables.
+- Telegram changes to Business bot rules could alter behaviour; spikes S1–S7 plus `check-setup` surface that quickly.
+- Free-plan Cloudflare CPU/subrequest limits are tight under heavy bursts; mitigated by small batches and the paid-plan option.
