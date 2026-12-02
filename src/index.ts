@@ -1,6 +1,43 @@
+import { parseConfig } from "./config";
+import { Repo } from "./db/repo";
+import { supabaseRpc } from "./db/supabase";
+import { runScheduled } from "./jobs/scheduled";
+import { consoleLogger } from "./log";
+import type { Deps } from "./relay/deps";
+import { createTelegram } from "./telegram/api";
+import { describeError } from "./telegram/port";
+import { handleWebhook } from "./webhook";
+
+type Env = Record<string, unknown>;
+
+export function buildDeps(env: Env): Deps {
+  const config = parseConfig(env);
+  return {
+    config,
+    repo: new Repo(supabaseRpc(config.supabaseUrl, config.supabaseKey)),
+    tg: createTelegram(config.botToken),
+    log: consoleLogger,
+    now: () => Math.floor(Date.now() / 1000),
+    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  };
+}
+
 export default {
-  async fetch(request: Request): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     if (request.method === "GET" && new URL(request.url).pathname === "/health") return new Response("ok");
-    return new Response(null, { status: 404 });
+    try {
+      return await handleWebhook(request, buildDeps(env), (work) => ctx.waitUntil(work));
+    } catch (e) {
+      // Nothing about the failure leaves the Worker.
+      consoleLogger("error", "request_failed", {
+        error: describeError(e),
+        detail: e instanceof Error && e.message.startsWith("Invalid configuration") ? e.message : undefined,
+      });
+      return new Response(null, { status: 500 });
+    }
+  },
+
+  async scheduled(controller: ScheduledController, env: Env): Promise<void> {
+    await runScheduled(controller.scheduledTime, buildDeps(env));
   },
 };
