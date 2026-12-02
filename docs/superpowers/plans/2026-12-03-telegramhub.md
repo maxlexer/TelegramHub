@@ -1085,12 +1085,13 @@ Expected: `GROUP`, `MEMBER`, `OWNER` and `BUSINESS CHAT` lines. Write `OWNER_USE
 
 - [ ] **Step 6: Run the spikes**
 
-Run: `npm run spike` in the background (it takes about 11 minutes) and relay its prompts to the owner as they appear, or ask the owner to run it in the VS Code terminal and paste the output. It prints no message text or secrets.
+Run: `npm run spike -- --group "<test group title>"` in the background (it takes about 11 minutes) and relay its prompts to the owner as they appear, or ask the owner to run it in the VS Code terminal and paste the output. The script refuses unless the title matches the real title of the group `TEAM_GROUP_ID` points to, and it refuses without `--group`; nothing is sent in that case. It prints no message text or secrets.
 Expected: `OK` for S1, S2, S4, S5, S6; `FAIL ... message thread not found` for the final S7 line.
 
 - [ ] **Step 7: Run S3 a day later**
 
 At least 24 h after the tester's last message, run: `npm run spike -- --expired`
+Before 24 h the script exits without sending anything, so running it early is safe but does not answer S3. It refuses if the saved state belongs to a different tester id.
 Expected: `FAIL` with Telegram's refusal. Record the error text.
 
 - [ ] **Step 8: Record and gate**

@@ -1,7 +1,16 @@
 /**
  * Spikes S1-S7: confirms what Telegram really does, on the disposable group,
- * before anything is deployed. Run `npm run spike`, and 24 h after the tester's
- * last message `npm run spike -- --expired`. Prints no message text.
+ * before anything is deployed.
+ *
+ * Usage:
+ *   npm run spike -- --group "<exact title of the test group>"
+ *     Refuses (exit 1, no Telegram writes) unless --group is given and equals
+ *     the group's real title. Needs the owner's Telegram actions to run.
+ *   npm run spike -- --expired
+ *     Run 24 h after the tester's last message. Sends only if at least 24 h
+ *     have passed, and refuses unless the tester id matches the saved state.
+ *
+ * Prints no message text.
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { Api } from "grammy";
@@ -41,13 +50,29 @@ async function attempt<T>(label: string, run: () => Promise<T>): Promise<T | und
 const pause = (seconds: number) => new Promise((resolve) => setTimeout(resolve, seconds * 1000));
 
 if (process.argv.includes("--expired")) {
-  const state = JSON.parse(readFileSync(STATE, "utf8")) as { connectionId: string; lastInboundAt: number };
+  const state = JSON.parse(readFileSync(STATE, "utf8")) as { connectionId: string; lastInboundAt: number; tester?: number };
+  if (state.tester !== tester) {
+    console.error("The saved state belongs to a different tester id than ALLOWED_CUSTOMER_IDS. Refusing to send.");
+    process.exit(1);
+  }
   const hours = (Date.now() / 1000 - state.lastInboundAt) / 3600;
   console.log(`Tester last wrote ${hours.toFixed(1)} h ago.`);
-  if (hours < 24) console.log("Not yet 24 h: this run does not answer S3.");
+  if (hours < 24) {
+    console.log("Not yet 24 h: nothing sent. Run again after 24 h to answer S3.");
+    process.exit(0);
+  }
   await attempt("S3 send after the window (a FAIL line here is the expected answer)", () =>
     tg.send(tester, textContent("24 h window test"), { businessConnectionId: state.connectionId }));
   process.exit(0);
+}
+
+const USAGE = 'Usage: npm run spike -- --group "<exact title of the test group>"   (or: npm run spike -- --expired)';
+const groupFlag = process.argv.indexOf("--group");
+const groupTitle = groupFlag === -1 ? undefined : process.argv[groupFlag + 1];
+if (!groupTitle || groupTitle.startsWith("--")) {
+  console.error(USAGE);
+  console.error("Spikes refuse to run without --group, so a live group is never used by mistake.");
+  process.exit(1);
 }
 
 if ((await api.getWebhookInfo()).url) {
@@ -55,8 +80,12 @@ if ((await api.getWebhookInfo()).url) {
   process.exit(1);
 }
 const chat = await api.getChat(group);
-console.log(`Test group: "${"title" in chat ? chat.title : group}". Ctrl+C now if that is the real group.`);
-await pause(8);
+const actualTitle = "title" in chat ? chat.title : undefined;
+if (actualTitle !== groupTitle) {
+  console.error(`Refusing to run: TEAM_GROUP_ID is "${actualTitle ?? "(not a titled chat)"}", but --group is "${groupTitle}". Nothing was sent.`);
+  process.exit(1);
+}
+console.log(`Test group "${actualTitle}" confirmed by title.`);
 
 const topic = await attempt("S5 create topic", () => tg.createTopic(group, "spike"));
 if (!topic) process.exit(1);
@@ -110,7 +139,7 @@ while (Date.now() < end) {
       } else if (content) {
         connectionId = business.business_connection_id!;
         lastCustomerMessage = business.message_id;
-        writeFileSync(STATE, JSON.stringify({ connectionId, lastInboundAt: business.date }));
+        writeFileSync(STATE, JSON.stringify({ connectionId, lastInboundAt: business.date, tester }));
         await attempt(`S1 customer ${content.kind} -> group topic by file_id`, () => tg.send(group, content, { threadId: topic }));
       }
     }
