@@ -6,7 +6,7 @@ import { Api } from "grammy";
 import { buildDeps } from "../src/index";
 import { alertInternal, internalKey } from "../src/relay/internal";
 import { ALLOWED_UPDATES } from "../src/telegram/updates";
-import { describeError } from "../src/telegram/port";
+import { describeScriptError } from "./env";
 
 const deps = buildDeps(process.env);
 const { config, repo } = deps;
@@ -18,7 +18,7 @@ async function check(label: string, run: () => Promise<string>) {
     console.log(`✅ ${label}: ${await run()}`);
   } catch (e) {
     failures++;
-    console.log(`❌ ${label}: ${e instanceof Error && e.name === "Error" ? e.message : describeError(e)}`);
+    console.log(`❌ ${label}: ${describeScriptError(e)}`);
   }
 }
 function ensure(condition: unknown, problem: string): asserts condition {

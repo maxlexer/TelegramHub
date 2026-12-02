@@ -18,4 +18,8 @@ const result = spawnSync(process.execPath, ["node_modules/wrangler/bin/wrangler.
   input: body,
   stdio: ["pipe", "inherit", "inherit"],
 });
+if (result.error) {
+  console.error("Could not start wrangler (run from the repo root after npm install).");
+  process.exit(1);
+}
 process.exit(result.status ?? 1);
