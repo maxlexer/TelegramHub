@@ -1,0 +1,23 @@
+# Secrets: never commit
+.env
+.env.*
+.dev.vars
+.dev.vars.*
+*.pem
+*.key
+
+# Build / tooling
+node_modules/
+dist/
+.wrangler/
+coverage/
+
+# Local tooling output
+graphify-out/
+.claude/settings.local.json
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
