@@ -3,7 +3,7 @@ import type { TgMessage } from "../telegram/schema";
 import { resolveConnection } from "./connection";
 import type { Deps } from "./deps";
 import { alertInternal } from "./internal";
-import { sendToTopic, topicName } from "./topics";
+import { mirrorOrDrop, sendToTopic, topicName } from "./topics";
 
 export const FLOOD_LIMIT = 30;
 export const OWNER_PHONE_LABEL = "📱 Sent from owner's phone";
@@ -74,14 +74,15 @@ async function mirrorOwnerMessage(msg: TgMessage, content: Content, deps: Deps):
     ? await repo.findByCustomerMsg(customer.id, msg.reply_to_message.message_id)
     : null;
   const parts = withLabel(content, msg.is_from_offline ? AUTO_REPLY_LABEL : OWNER_PHONE_LABEL);
+  const threadId = customer.thread_id;
   let groupMsgId = 0;
-  for (const part of parts) {
-    // A closed topic still accepts the bot, which is an admin, so it stays closed.
-    groupMsgId = await tg.send(config.teamGroupId, part, {
-      threadId: customer.thread_id,
-      replyTo: reply?.group_msg_id ?? undefined,
-    });
-  }
+  const mirrored = await mirrorOrDrop(customer, deps, async () => {
+    for (const part of parts) {
+      // A closed topic still accepts the bot, which is an admin, so it stays closed.
+      groupMsgId = await tg.send(config.teamGroupId, part, { threadId, replyTo: reply?.group_msg_id ?? undefined });
+    }
+  });
+  if (!mirrored) return;
   await repo.recordMessage(
     {
       customer_id: customer.id, direction: "owner_phone", customer_msg_id: msg.message_id, group_msg_id: groupMsgId,

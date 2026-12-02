@@ -57,6 +57,34 @@ describe("customer edits", () => {
     expect(w.tg.ops("editText")).toEqual([]);
   });
 
+  it("forgets a deleted topic instead of retrying the edit", async () => {
+    await w.arrive();
+    const { msg } = await mirrored();
+    w.tg.failNext("editText", new TelegramError(400, "Bad Request: message thread not found"));
+    await expect(handleBusinessEdit({ ...msg, text: "v2" }, w.deps)).resolves.toBeUndefined();
+    expect((await w.deps.repo.findCustomerByChat(GROUP, CUSTOMER))?.thread_id).toBeNull();
+  });
+
+  it("gives up on an edit Telegram refuses, but retries a server error", async () => {
+    const { thread } = await w.arrive();
+    const { msg } = await mirrored();
+    w.tg.failNext("editText", new TelegramError(400, "Bad Request: message to edit not found"));
+    await expect(handleBusinessEdit({ ...msg, text: "v2" }, w.deps)).resolves.toBeUndefined();
+    expect(w.logs).toContain("mirror_dropped");
+    expect((await w.deps.repo.findCustomerByChat(GROUP, CUSTOMER))?.thread_id).toBe(thread);
+    w.tg.failNext("editText", new TelegramError(500, "Internal Server Error"));
+    await expect(handleBusinessEdit({ ...msg, text: "v3" }, w.deps)).rejects.toThrow("tg:500");
+  });
+
+  it("forgets a deleted topic when the owner's edit note cannot be posted", async () => {
+    const { thread } = await w.arrive();
+    await handleTeamMessage(teamMessage(thread), w.deps);
+    const sentToCustomer = w.tg.sent.find((s) => s.chatId === CUSTOMER)!.id;
+    w.tg.failNext("send", new TelegramError(400, "Bad Request: message thread not found"));
+    await expect(handleBusinessEdit(ownerMessage({ message_id: sentToCustomer, text: "changed" }), w.deps)).resolves.toBeUndefined();
+    expect((await w.deps.repo.findCustomerByChat(GROUP, CUSTOMER))?.thread_id).toBeNull();
+  });
+
   it("posts a note when the owner edits a message the team sent", async () => {
     const { thread } = await w.arrive();
     const team = teamMessage(thread);
@@ -82,6 +110,14 @@ describe("deletes", () => {
     const sentToCustomer = w.tg.sent.find((s) => s.chatId === CUSTOMER)!.id;
     await handleBusinessDelete(deletion(sentToCustomer), w.deps);
     expect(w.tg.sent.at(-1)?.content.text).toBe(NOTE_DELETED_IN_CHAT);
+  });
+
+  it("forgets a deleted topic instead of retrying the note", async () => {
+    await w.arrive();
+    const { msg } = await mirrored();
+    w.tg.failNext("send", new TelegramError(400, "Bad Request: message thread not found"));
+    await expect(handleBusinessDelete(deletion(msg.message_id), w.deps)).resolves.toBeUndefined();
+    expect((await w.deps.repo.findCustomerByChat(GROUP, CUSTOMER))?.thread_id).toBeNull();
   });
 
   it("summarises a bulk delete", async () => {

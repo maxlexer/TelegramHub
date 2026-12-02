@@ -132,6 +132,25 @@ describe("owner's phone", () => {
     expect(w.tg.sent.slice(-2).map((s) => s.content.kind)).toEqual(["text", "sticker"]);
   });
 
+  it("forgets a deleted topic instead of retrying, so the next customer message rebuilds it", async () => {
+    await w.arrive();
+    w.tg.failNext("send", new TelegramError(400, "Bad Request: message thread not found"));
+    await expect(handleBusinessMessage(ownerMessage(), w.deps)).resolves.toBeUndefined();
+    expect((await w.deps.repo.findCustomerByChat(GROUP, CUSTOMER))?.thread_id).toBeNull();
+    await handleBusinessMessage(customerMessage({ text: "still there?" }), w.deps);
+    expect(w.tg.ops("createTopic").length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("drops the copy on a definite refusal but retries a server error", async () => {
+    await w.arrive();
+    w.tg.failNext("send", new TelegramError(400, "Bad Request: message is too long"));
+    await expect(handleBusinessMessage(ownerMessage({ message_id: 701 }), w.deps)).resolves.toBeUndefined();
+    w.tg.failNext("send", new TelegramError(500, "Internal Server Error"));
+    await expect(handleBusinessMessage(ownerMessage({ message_id: 702 }), w.deps)).rejects.toThrow("tg:500");
+    w.tg.failNext("send", new TelegramError(429, "Too Many Requests", 5));
+    await expect(handleBusinessMessage(ownerMessage({ message_id: 703 }), w.deps)).rejects.toThrow("tg:429");
+  });
+
   it("does nothing for a chat that has no topic yet", async () => {
     await handleBusinessMessage(ownerMessage(), w.deps);
     expect(w.tg.ops("send")).toEqual([]);

@@ -6,6 +6,7 @@ import { resolveConnection } from "./connection";
 import type { Deps } from "./deps";
 import { OWNER_PHONE_LABEL } from "./inbound";
 import { react, reject, teamContext, windowClosed } from "./team";
+import { mirrorOrDrop } from "./topics";
 
 export const NOTE_EDIT_WINDOW = "Edit not applied — the 24 h window has closed.";
 export const NOTE_EDIT_FAILED = "Edit not applied to the customer.";
@@ -48,19 +49,20 @@ export async function handleBusinessEdit(msg: TgMessage, deps: Deps): Promise<vo
   if (!content || !editable(content.kind)) return;
   if (content.text === record.text && content.fileId === record.file_id) return;
 
-  if (record.direction === "out") {
-    // The group message belongs to a teammate, so the bot cannot change it.
-    await tg.send(config.teamGroupId, textContent(clip(`✏️ Edited on the owner's phone:\n${content.text ?? ""}`, TEXT_LIMIT)), {
-      threadId: customer.thread_id,
-      replyTo: record.group_msg_id,
-    });
-  } else {
-    try {
-      await editMirror(record, content, deps);
-    } catch (e) {
-      if (!isNotModified(e)) throw e;
+  const mirrored = await mirrorOrDrop(customer, deps, async () => {
+    if (record.direction === "out") {
+      // The group message belongs to a teammate, so the bot cannot change it.
+      await tg.send(config.teamGroupId, textContent(clip(`✏️ Edited on the owner's phone:\n${content.text ?? ""}`, TEXT_LIMIT)), {
+        threadId: customer.thread_id,
+        replyTo: record.group_msg_id!,
+      });
+      return;
     }
-  }
+    await editMirror(record, content, deps).catch((e) => {
+      if (!isNotModified(e)) throw e;
+    });
+  });
+  if (!mirrored) return;
   await repo.updateMessage(record.id, content.text, content.fileId);
 }
 
@@ -68,8 +70,10 @@ export async function handleBusinessDelete(deleted: TgDeletedMessages, deps: Dep
   const { config, repo, tg } = deps;
   const customer = await customerWithTopic(deleted.business_connection_id, deleted.chat.id, deps);
   if (!customer) return;
+  const threadId = customer.thread_id;
+  // False once the topic is gone or Telegram refused: the remaining notes are dropped too.
   const note = (text: string, replyTo?: number) =>
-    tg.send(config.teamGroupId, textContent(text), { threadId: customer.thread_id, replyTo });
+    mirrorOrDrop(customer, deps, () => tg.send(config.teamGroupId, textContent(text), { threadId, replyTo }));
 
   // Each note costs two subrequests, so a bulk delete gets one summary.
   if (deleted.message_ids.length > MAX_DELETE_NOTES) {
@@ -79,7 +83,7 @@ export async function handleBusinessDelete(deleted: TgDeletedMessages, deps: Dep
   for (const id of deleted.message_ids) {
     const record = await repo.findByCustomerMsg(customer.id, id);
     if (!record?.group_msg_id) continue;
-    await note(record.direction === "in" ? NOTE_DELETED_BY_CUSTOMER : NOTE_DELETED_IN_CHAT, record.group_msg_id);
+    if (!(await note(record.direction === "in" ? NOTE_DELETED_BY_CUSTOMER : NOTE_DELETED_IN_CHAT, record.group_msg_id))) return;
   }
 }
 

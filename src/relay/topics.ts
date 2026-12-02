@@ -1,6 +1,6 @@
 import type { Customer } from "../db/repo";
 import { clip, textContent, type Content } from "../telegram/content";
-import { describeError, isNotModified, isThreadMissing } from "../telegram/port";
+import { describeError, isNotModified, isRateLimit, isRefusal, isThreadMissing } from "../telegram/port";
 import type { Deps } from "./deps";
 import { alertInternal } from "./internal";
 
@@ -65,6 +65,33 @@ export async function ensureOpenTopic(customer: Customer, deps: Deps): Promise<n
     customer.topic_state = "open";
   }
   return threadId;
+}
+
+/**
+ * Runs a mirror-only call (owner-phone copy, edit, note) on the customer queue.
+ * A deleted topic or a definite refusal is final: retrying would hold up the
+ * customer's later messages, and the owner's own Telegram still has the original.
+ * A deleted topic is forgotten so the next customer message builds a new one.
+ * Rate limits, server errors and unknown outcomes still throw so the queue retries.
+ * Returns false when the call was dropped.
+ */
+export async function mirrorOrDrop(customer: Customer, deps: Deps, call: () => Promise<unknown>): Promise<boolean> {
+  try {
+    await call();
+    return true;
+  } catch (e) {
+    if (isThreadMissing(e)) {
+      await deps.repo.setTopic(customer.id, null, "creating");
+      customer.thread_id = null;
+      deps.log("warn", "topic_forgotten", { customer_id: customer.id, error: describeError(e) });
+      return false;
+    }
+    if (isRefusal(e) && !isRateLimit(e)) {
+      deps.log("warn", "mirror_dropped", { customer_id: customer.id, error: describeError(e) });
+      return false;
+    }
+    throw e;
+  }
 }
 
 /** Sends into the customer's topic, rebuilding it once if someone deleted it. */
