@@ -57,3 +57,16 @@ export function teamMessage(threadId: number, over: Partial<TgMessage> = {}): Tg
     ...over,
   };
 }
+
+/** A valid Worker environment, as Cloudflare would pass it. Fake values. */
+export const testEnv = {
+  BOT_TOKEN: `999:${"A".repeat(35)}`,
+  SUPABASE_URL: "https://abc.supabase.co",
+  SUPABASE_SECRET_KEY: "sb_secret_0000000000000000",
+  WEBHOOK_SECRET: "s".repeat(48),
+  WEBHOOK_PATH_TOKEN: "p".repeat(48),
+  TEAM_GROUP_ID: "-1001234567890",
+  OWNER_USER_ID: "111",
+  TEAM_USER_IDS: "*",
+  ALLOWED_CUSTOMER_IDS: "555, 556",
+};

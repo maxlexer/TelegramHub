@@ -3,7 +3,7 @@ import { CLOSE_NOTICE, closeExpired } from "../src/jobs/close-expired";
 import { runScheduled } from "../src/jobs/scheduled";
 import worker from "../src/index";
 import { TelegramError } from "../src/telegram/port";
-import { CUSTOMER, GROUP, NOW, customerMessage } from "./helpers/fixtures";
+import { CUSTOMER, GROUP, NOW, customerMessage, testEnv } from "./helpers/fixtures";
 import { createWorld, type World } from "./helpers/world";
 
 let w: World;
@@ -68,9 +68,18 @@ describe("scheduled jobs", () => {
 describe("worker entry", () => {
   const ctx = { waitUntil: () => {}, passThroughOnException: () => {} } as unknown as ExecutionContext;
 
-  it("answers /health without any configuration", async () => {
-    const response = await worker.fetch(new Request("https://x/health"), {}, ctx);
+  it("answers /health when the configuration is valid", async () => {
+    const response = await worker.fetch(new Request("https://x/health"), testEnv, ctx);
+    expect(response.status).toBe(200);
     expect(await response.text()).toBe("ok");
+  });
+
+  it("fails /health with an empty body when the configuration is missing or wrong", async () => {
+    for (const env of [{}, { ...testEnv, ALLOWED_CUSTOMER_IDS: "" }]) {
+      const response = await worker.fetch(new Request("https://x/health"), env, ctx);
+      expect(response.status).toBe(503);
+      expect(await response.text()).toBe("");
+    }
   });
 
   it("says nothing about why it failed", async () => {

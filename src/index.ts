@@ -22,16 +22,31 @@ export function buildDeps(env: Env): Deps {
   };
 }
 
+const configProblem = (e: unknown) =>
+  e instanceof Error && e.message.startsWith("Invalid configuration") ? e.message : undefined;
+
+/** Healthy only with a valid configuration, so a deploy with bad secrets fails the setup check. */
+function health(env: Env): Response {
+  try {
+    parseConfig(env);
+    return new Response("ok");
+  } catch (e) {
+    // Names and rules only, never values; nothing about it leaves the Worker.
+    consoleLogger("error", "health_failed", { detail: configProblem(e) });
+    return new Response(null, { status: 503 });
+  }
+}
+
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
-    if (request.method === "GET" && new URL(request.url).pathname === "/health") return new Response("ok");
+    if (request.method === "GET" && new URL(request.url).pathname === "/health") return health(env);
     try {
       return await handleWebhook(request, buildDeps(env), (work) => ctx.waitUntil(work));
     } catch (e) {
       // Nothing about the failure leaves the Worker.
       consoleLogger("error", "request_failed", {
         error: describeError(e),
-        detail: e instanceof Error && e.message.startsWith("Invalid configuration") ? e.message : undefined,
+        detail: configProblem(e),
       });
       return new Response(null, { status: 500 });
     }
