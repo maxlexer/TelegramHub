@@ -1,10 +1,13 @@
 # TelegramHub — project memory
 
 ## Status
-- 2026-12-03: application code complete on branch `feat/telegramhub-build` (135 tests passing, final review fixes applied). Not deployed. Pending: Telegram spikes (`docs/spikes.md`), the Supabase migration, and the owner gates in `docs/owner-gates.md`.
+- 2026-12-03: application code complete on branch `feat/telegramhub-build` (135 tests passing).
+- 2026-12-03: deployed LIVE to https://telegramhub.kittikuntep.workers.dev. Migration run by owner, webhook set, `npm run check` all green, Internal topic created. Spikes skipped by owner's decision: the acceptance checklist in `docs/owner-gates.md` is run in production instead.
 
 ## Decisions
-- No second bot (owner). Telegram testing happens on a disposable group in test mode before go-live.
+- No second bot (owner). No disposable group either: production and testing share the group "All-Biz Tg CRM" (owner's decision, 2026-12-03).
+- `ALLOWED_CUSTOMER_IDS=*` and `TEAM_USER_IDS=*` from the start. The only customer filter is the Telegram Business > Chatbots chat selection on the owner account.
+- Ids: owner account (ALL-BIZ) `OWNER_USER_ID`; the developer (Ken) is the tester AND a group member/admin, so Ken counts as team as well as customer during tests.
 - Supabase: the owner's existing project; all objects prefixed `th_`.
 - Settings live in the git-ignored `.env`; `npm run secrets:push` copies them to Cloudflare.
 
