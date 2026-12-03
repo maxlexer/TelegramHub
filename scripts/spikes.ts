@@ -91,8 +91,6 @@ const topic = await attempt("S5 create topic", () => tg.createTopic(group, "spik
 if (!topic) process.exit(1);
 const first = await attempt("S5 post into topic", () => tg.send(group, textContent("spike topic"), { threadId: topic }));
 if (first) {
-  await attempt("S6 react 👍", () => tg.react(group, first, "👍"));
-  await attempt("S6 react 👎", () => tg.react(group, first, "👎"));
   await attempt("S5 pin message", () => tg.pin(group, first));
 }
 await attempt("S5 close topic", () => tg.closeTopic(group, topic));

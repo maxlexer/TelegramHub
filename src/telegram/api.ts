@@ -55,10 +55,6 @@ export function createTelegram(token: string): TelegramPort {
         const type = content.kind as "photo" | "document" | "audio" | "video" | "animation";
         await api.editMessageMedia(chatId, messageId, { type, media: content.fileId ?? "", caption });
       }),
-    react: (chatId, messageId, emoji) =>
-      call(async () => {
-        await api.setMessageReaction(chatId, messageId, [{ type: "emoji", emoji }]);
-      }),
     createTopic: (chatId, name) => call(async () => (await api.createForumTopic(chatId, name)).message_thread_id),
     closeTopic: (chatId, threadId) => call(async () => { await api.closeForumTopic(chatId, threadId); }),
     reopenTopic: (chatId, threadId) => call(async () => { await api.reopenForumTopic(chatId, threadId); }),

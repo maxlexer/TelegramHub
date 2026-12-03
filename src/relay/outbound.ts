@@ -3,7 +3,7 @@ import { describeError, isRateLimit, isRefusal } from "../telegram/port";
 import type { TgMessage } from "../telegram/schema";
 import { resolveConnection } from "./connection";
 import type { Deps } from "./deps";
-import { react, reject, teamContext, windowClosed } from "./team";
+import { reject, teamContext, windowClosed } from "./team";
 
 export const NOTE_WINDOW = "Not sent — customer hasn't written in 24 h. This topic reopens when they do.";
 export const NOTE_REPLIES_OFF = "Not sent — replies are currently off for the business connection.";
@@ -69,5 +69,4 @@ export async function handleTeamMessage(msg: TgMessage, deps: Deps): Promise<voi
     return;
   }
   await repo.finishOutbound(row.id, "sent", sentId, null);
-  await react(msg, "👍", deps);
 }

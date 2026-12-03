@@ -12,16 +12,16 @@ beforeAll(async () => { w = await createWorld(); });
 beforeEach(async () => { await w.reset(); });
 
 const toCustomer = () => w.tg.sent.filter((s) => s.chatId === CUSTOMER);
-const reactions = () => w.tg.ops("react").map((a) => a[2]);
+const lastNote = () => (w.tg.sent.at(-1)?.content.text ?? "").split("\n")[0];
 
 describe("team to customer", () => {
-  it("sends through the business connection and reacts 👍", async () => {
+  it("sends through the business connection, with no reaction and no note", async () => {
     const { thread } = await w.arrive();
     await handleTeamMessage(teamMessage(thread), w.deps);
     expect(toCustomer()).toHaveLength(1);
     expect(toCustomer()[0]).toMatchObject({ options: { businessConnectionId: CONN }, content: { text: "hi, how can we help?" } });
     expect(toCustomer()[0]?.options.replyTo).toBeUndefined();
-    expect(reactions()).toEqual(["👍"]);
+    expect(w.tg.sent.at(-1)?.chatId).toBe(CUSTOMER);
   });
 
   it("maps a team reply back to the customer's own message", async () => {
@@ -49,9 +49,9 @@ describe("who and where", () => {
     ["a service message", { text: undefined }],
   ])("ignores %s", async (_name, over) => {
     const { thread } = await w.arrive();
+    const before = w.tg.sent.length;
     await handleTeamMessage(teamMessage(thread, over), w.deps);
-    expect(toCustomer()).toEqual([]);
-    expect(reactions()).toEqual([]);
+    expect(w.tg.sent.slice(before)).toEqual([]);
   });
 
   it("ignores a topic with no customer, such as Internal", async () => {
@@ -78,13 +78,25 @@ describe("who and where", () => {
 });
 
 describe("refusals", () => {
+  it("reports a failure in Internal with a link to the team message, not in the topic", async () => {
+    const { thread } = await w.arrive();
+    const msg = teamMessage(thread, { text: undefined, poll: {} });
+    const before = w.tg.sent.length;
+    await handleTeamMessage(msg, w.deps);
+    const notes = w.tg.sent.slice(before);
+    expect(notes).toHaveLength(1);
+    expect(notes[0]!.options.threadId).not.toBe(thread);
+    expect(notes[0]!.options.replyTo).toBeUndefined();
+    const chat = String(GROUP).replace(/^-100/, "");
+    expect(notes[0]!.content.text).toBe(`${NOTE_UNSUPPORTED}\nhttps://t.me/c/${chat}/${thread}/${msg.message_id}`);
+  });
+
   it("drops a send just inside the safety margin", async () => {
     const { thread } = await w.arrive();
     w.clock = NOW + 86_400 - WINDOW_MARGIN;
     await handleTeamMessage(teamMessage(thread), w.deps);
     expect(toCustomer()).toEqual([]);
-    expect(reactions()).toEqual(["👎"]);
-    expect(w.tg.sent.at(-1)?.content.text).toBe(NOTE_WINDOW);
+    expect(lastNote()).toBe(NOTE_WINDOW);
   });
 
   it("sends just before the margin", async () => {
@@ -98,21 +110,20 @@ describe("refusals", () => {
     const { thread } = await w.arrive();
     await w.deps.repo.upsertConnection({ id: CONN, owner_user_id: 111, owner_chat_id: 111, can_reply: false, is_enabled: true }, NOW);
     await handleTeamMessage(teamMessage(thread), w.deps);
-    expect(w.tg.sent.at(-1)?.content.text).toBe(NOTE_REPLIES_OFF);
+    expect(lastNote()).toBe(NOTE_REPLIES_OFF);
   });
 
   it("refuses unsupported types", async () => {
     const { thread } = await w.arrive();
     await handleTeamMessage(teamMessage(thread, { text: undefined, poll: {} }), w.deps);
-    expect(w.tg.sent.at(-1)?.content.text).toBe(NOTE_UNSUPPORTED);
+    expect(lastNote()).toBe(NOTE_UNSUPPORTED);
   });
 
   it("explains a Telegram refusal without leaking details", async () => {
     const { thread } = await w.arrive();
     w.tg.failNext("send", new TelegramError(403, "Forbidden: bot was blocked by the user"));
     await handleTeamMessage(teamMessage(thread), w.deps);
-    expect(w.tg.sent.at(-1)?.content.text).toBe(NOTE_REFUSED);
-    expect(reactions()).toEqual(["👎"]);
+    expect(lastNote()).toBe(NOTE_REFUSED);
   });
 
   it("lets the queue retry after a rate limit, then sends exactly once", async () => {
@@ -132,7 +143,7 @@ describe("refusals", () => {
     await handleTeamMessage(msg, w.deps);
     expect(toCustomer()).toEqual([]);
     expect(w.tg.ops("send").filter((a) => a[0] === CUSTOMER)).toHaveLength(1);
-    expect(w.tg.sent.at(-1)?.content.text).toBe(NOTE_UNKNOWN);
+    expect(lastNote()).toBe(NOTE_UNKNOWN);
   });
 
   it("reports an interrupted earlier attempt instead of sending again", async () => {
@@ -143,6 +154,6 @@ describe("refusals", () => {
     });
     await handleTeamMessage(msg, w.deps);
     expect(toCustomer()).toEqual([]);
-    expect(w.tg.sent.at(-1)?.content.text).toBe(NOTE_UNKNOWN);
+    expect(lastNote()).toBe(NOTE_UNKNOWN);
   });
 });

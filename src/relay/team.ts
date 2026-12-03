@@ -1,8 +1,9 @@
 import type { Customer } from "../db/repo";
 import { textContent } from "../telegram/content";
-import { describeError, type Reaction } from "../telegram/port";
+import { describeError } from "../telegram/port";
 import type { TgMessage } from "../telegram/schema";
 import type { Deps } from "./deps";
+import { alertInternal } from "./internal";
 
 /** Replies stop this many seconds before Telegram's own 24 h limit. */
 export const WINDOW_MARGIN = 120;
@@ -25,19 +26,19 @@ export async function teamContext(msg: TgMessage, deps: Deps): Promise<Customer 
   return customer;
 }
 
-export async function react(msg: TgMessage, emoji: Reaction, deps: Deps): Promise<void> {
-  await deps.tg
-    .react(msg.chat.id, msg.message_id, emoji)
-    .catch((e) => deps.log("warn", "reaction_failed", { message_id: msg.message_id, error: describeError(e) }));
-}
-
 export async function notify(msg: TgMessage, text: string, deps: Deps): Promise<void> {
   await deps.tg
     .send(msg.chat.id, textContent(text), { threadId: msg.message_thread_id, replyTo: msg.message_id })
     .catch((e) => deps.log("warn", "notice_failed", { message_id: msg.message_id, error: describeError(e) }));
 }
 
+/** A link that opens a group message inside its topic. Private supergroup ids are -100<id>. */
+export function messageLink(msg: TgMessage): string {
+  const chat = String(msg.chat.id).replace(/^-100/, "");
+  return `https://t.me/c/${chat}/${msg.message_thread_id}/${msg.message_id}`;
+}
+
+/** A team message that did not reach the customer: reported in Internal, with a link to it. */
 export async function reject(msg: TgMessage, text: string, deps: Deps): Promise<void> {
-  await react(msg, "👎", deps);
-  await notify(msg, text, deps);
+  await alertInternal(`${text}\n${messageLink(msg)}`, deps);
 }

@@ -114,9 +114,9 @@ Ignore unless: private chat, the connection belongs to `OWNER_USER_ID` (looked u
 
 ### 6.3 Team → customer (`message` in the team group)
 Ignore unless: `chat.id == TEAM_GROUP_ID`, `message_thread_id` present, not the Internal topic, sender not a bot, and (unless `TEAM_USER_IDS` is `*`) sender is on the list. An anonymous admin gets a note explaining why nothing was sent. Look up the customer by `thread_id`; none means ignore.
-1. **Window guard:** `now ≥ window_expires_at − 2 min` → do not send. React 👎 to the team message and post "Not sent — customer hasn't written in 24 h. This topic reopens when they do." (`status=dropped`).
+1. **Window guard:** `now ≥ window_expires_at − 2 min` → do not send. React 👎 to the team message and post "Not sent — customer hasn't written in 24 h. This topic reopens when they do." (`status=dropped`). *(Changed 2026-12-03: no reactions. Success is silent; every failure note goes to Internal with a link to the team message.)*
 2. Reserve a `sending` row, then send via the business connection, by `file_id` for files. Team reply-to maps to the customer's original message when known. Delivery is **at most once**: if the outcome is unknown the team is told to check, and nothing is resent automatically.
-3. Success → react 👍, store ID pair with sender id. Telegram rejection (window, blocked, `can_reply` off) → 👎 plus a short generic note; details only in logs.
+3. Success → react 👍, store ID pair with sender id. Telegram rejection (window, blocked, `can_reply` off) → 👎 plus a short generic note; details only in logs. *(Changed 2026-12-03: no reactions. Success is silent; every failure note goes to Internal with a link to the team message.)*
 
 ### 6.4 Edits, deletes, connection changes
 - `edited_business_message` → edit the mirrored group message in place and append " ✏️ edited".

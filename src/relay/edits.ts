@@ -5,7 +5,7 @@ import type { TgDeletedMessages, TgMessage } from "../telegram/schema";
 import { resolveConnection } from "./connection";
 import type { Deps } from "./deps";
 import { OWNER_PHONE_LABEL } from "./inbound";
-import { react, reject, teamContext, windowClosed } from "./team";
+import { reject, teamContext, windowClosed } from "./team";
 import { mirrorOrDrop } from "./topics";
 
 export const NOTE_EDIT_WINDOW = "Edit not applied — the 24 h window has closed.";
@@ -115,5 +115,4 @@ export async function handleTeamEdit(msg: TgMessage, deps: Deps): Promise<void> 
     }
   }
   await repo.updateMessage(record.id, content.text, content.fileId);
-  await react(msg, "👍", deps);
 }

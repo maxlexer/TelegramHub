@@ -56,9 +56,6 @@ export class FakeTelegram implements TelegramPort {
   async editMedia(chatId: number, messageId: number, content: Content, caption: string) {
     await this.record("editMedia", chatId, messageId, content, caption);
   }
-  async react(chatId: number, messageId: number, emoji: "👍" | "👎") {
-    await this.record("react", chatId, messageId, emoji);
-  }
   async createTopic(chatId: number, name: string) {
     await this.record("createTopic", chatId, name);
     return ++this.nextId;

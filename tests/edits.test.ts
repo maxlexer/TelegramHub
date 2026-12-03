@@ -148,14 +148,14 @@ describe("team edits", () => {
     w.clock = NOW + 86_400;
     await handleTeamEdit({ ...msg, text: "late" }, w.deps);
     expect(w.tg.ops("editText")).toEqual([]);
-    expect(w.tg.sent.at(-1)?.content.text).toBe(NOTE_EDIT_WINDOW);
+    expect(w.tg.sent.at(-1)?.content.text?.split("\n")[0]).toBe(NOTE_EDIT_WINDOW);
   });
 
   it("reports a refused edit", async () => {
     const { msg } = await delivered();
     w.tg.failNext("editText", new TelegramError(400, "Bad Request: message can't be edited"));
     await handleTeamEdit({ ...msg, text: "x" }, w.deps);
-    expect(w.tg.sent.at(-1)?.content.text).toBe(NOTE_EDIT_FAILED);
+    expect(w.tg.sent.at(-1)?.content.text?.split("\n")[0]).toBe(NOTE_EDIT_FAILED);
   });
 
   it("ignores edits of messages that were never delivered", async () => {
