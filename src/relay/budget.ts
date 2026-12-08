@@ -9,10 +9,11 @@ export const SUBREQUEST_LIMIT = 50;
  * Measured (tests/queue.test.ts): an existing customer's message costs 6 and a new customer's
  * first message 13 (claim, connection, context, create + store topic, info card + store + pin,
  * Internal alert lookup + send, relay, record, complete). The first message ever also stores
- * an unknown connection and creates the Internal topic: 17. A failing new-customer update
- * costs at most 13 + fail 1 + dead-letter alert 2 = 16.
+ * an unknown connection and creates the Internal topic: 17. If Telegram refuses the customer
+ * mention, the info card and the alert are each sent again as plain text: 19. A failing
+ * new-customer update costs at most 15 + fail 1 + dead-letter alert 2 = 18.
  */
-export const UPDATE_RESERVE = 17;
+export const UPDATE_RESERVE = 19;
 
 /** Subrequests spent by this invocation. One per database call and per Telegram call. */
 export interface Budget {

@@ -30,8 +30,15 @@ function sendOne(api: Api, chatId: number, content: Content, o: SendOptions) {
     case "animation": return api.sendAnimation(chatId, file, withCaption);
     case "video_note": return api.sendVideoNote(chatId, file, common);
     case "sticker": return api.sendSticker(chatId, file, common);
-    default:
-      return api.sendMessage(chatId, content.text ?? "", { ...common, link_preview_options: { is_disabled: true } });
+    default: {
+      const m = content.mention;
+      // Entities, not parse_mode: the name is user text and must not be read as markup.
+      // Telegram reads only `user.id`; the other User fields are required by the type.
+      const entities = m
+        ? [{ type: "text_mention" as const, offset: m.offset, length: m.length, user: { id: m.userId, is_bot: false, first_name: "" } }]
+        : undefined;
+      return api.sendMessage(chatId, content.text ?? "", { ...common, entities, link_preview_options: { is_disabled: true } });
+    }
   }
 }
 

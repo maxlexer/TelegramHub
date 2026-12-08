@@ -27,6 +27,33 @@ describe("new customer", () => {
     expect(w.tg.sent.at(-1)?.content.text).toBe("again");
   });
 
+  it("makes the customer's name tappable on the info card and the Internal alert", async () => {
+    const { thread } = await w.arrive();
+    const card = w.tg.sent.find((s) => s.options.threadId === thread)!.content;
+    expect(card.mention).toEqual({ offset: "👤 ".length, length: "Dara".length, userId: CUSTOMER });
+    const alert = w.tg.sent.find((s) => s.content.text?.startsWith("🆕"))!.content;
+    expect(alert.mention).toEqual({ offset: "🆕 New customer: ".length, length: "Dara".length, userId: CUSTOMER });
+  });
+
+  it("mentions a customer who has no username", async () => {
+    await handleBusinessMessage(
+      customerMessage({ from: { id: CUSTOMER, is_bot: false, first_name: "Dara", last_name: "Kim" } }), w.deps);
+    const card = w.tg.sent.find((s) => s.content.text?.startsWith("👤"))!.content;
+    expect(card.text).toMatch(/^👤 Dara Kim\nID: 555/);
+    expect(card.mention).toEqual({ offset: "👤 ".length, length: "Dara Kim".length, userId: CUSTOMER });
+  });
+
+  it("falls back to plain text when Telegram refuses the mention", async () => {
+    w.tg.failNext("send", new TelegramError(400, "Bad Request: can't parse entities"));
+    const { thread } = await w.arrive();
+    const cards = w.tg.sent.filter((s) => s.options.threadId === thread && s.content.text?.startsWith("👤"));
+    expect(cards).toHaveLength(1);
+    const [card] = cards as [(typeof cards)[number]];
+    expect(card.content.mention).toBeUndefined();
+    expect(w.tg.ops("pin")).toEqual([[GROUP, card.id]]);
+    expect(w.tg.texts(GROUP)).toContain("hello");
+  });
+
   it("still relays when pinning fails", async () => {
     w.tg.failNext("pin", new TelegramError(400, "not enough rights"));
     await w.arrive();

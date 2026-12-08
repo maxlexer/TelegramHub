@@ -111,6 +111,15 @@ describe("drainChat", () => {
     expect(deps.budget.used() - 1).toBeLessThanOrEqual(UPDATE_RESERVE);
   });
 
+  it("fits a refused customer mention in the reserve", async () => {
+    await enqueue(1, "q1");
+    w.tg.failNext("send", new TelegramError(400, "Bad Request: can't parse entities"));
+    const deps = w.invocation();
+    expect(await drainChat(KEY, deps)).toBe(1);
+    expect(relayed()).toEqual(["q1"]);
+    expect(deps.budget.used() - 1).toBeLessThanOrEqual(UPDATE_RESERVE);
+  });
+
   it("starts no update it might not finish within the invocation's budget", async () => {
     await w.arrive();
     for (let i = 1; i <= DRAIN_LIMIT; i++) await enqueue(i, `q${i}`);

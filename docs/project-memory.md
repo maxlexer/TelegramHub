@@ -22,7 +22,8 @@
 - npm 11 needs `allowScripts` for `esbuild` and `workerd`; `overrides.ws` keeps `npm audit` clean.
 - `tsconfig` mixes Workers and Node types: pass plain path strings, not `URL` objects, to `node:fs`.
 - `/health` parses the configuration and answers 503 (empty body) when it is invalid, so `npm run check` and `webhook:set` fail on bad secrets. The reason is only in the Worker logs (`health_failed`).
-- Subrequests are budgeted per invocation: `Deps.budget` counts every database and Telegram call. A queued update starts only while `UPDATE_RESERVE` (17, measured worst case) are left. A new call path must go through `deps.repo` / `deps.tg`, or it is not counted.
+- Subrequests are budgeted per invocation: `Deps.budget` counts every database and Telegram call. A queued update starts only while `UPDATE_RESERVE` (19, measured worst case) are left. A new call path must go through `deps.repo` / `deps.tg`, or it is not counted.
+- Telegram never gives a bot a customer's phone number. Customers without a username are reachable through a `text_mention` on their name (info card + "New customer" alert). A mention by id is not guaranteed, so `sendWithMention` resends as plain text if Telegram refuses it (2026-12-08).
 - Mirror-only calls on the customer queue (owner-phone copies, edit mirrors, delete notes) go through `mirrorOrDrop`: a deleted topic or a definite refusal is dropped, not retried.
 
 ## Documents

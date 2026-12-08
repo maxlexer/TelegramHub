@@ -2,7 +2,7 @@ import type { Customer } from "../db/repo";
 import { clip, textContent, type Content } from "../telegram/content";
 import { describeError, isNotModified, isRateLimit, isRefusal, isThreadMissing } from "../telegram/port";
 import type { Deps } from "./deps";
-import { alertInternal } from "./internal";
+import { alertInternal, sendWithMention } from "./internal";
 
 export function displayName(c: Customer): string {
   return [c.first_name, c.last_name].filter(Boolean).join(" ");
@@ -16,27 +16,39 @@ export function topicLink(groupId: number, threadId: number): string {
   return `https://t.me/c/${String(groupId).replace(/^-100/, "")}/${threadId}`;
 }
 
-export function infoCard(c: Customer): string {
+/**
+ * `prefix` + the customer's name + `suffix`, with the name tappable so the team can open
+ * the profile even when the customer has no username. Only the name is linked, never the
+ * "(@username)" part, so the two links do not overlap.
+ */
+export function withCustomerMention(prefix: string, c: Customer, suffix: string): Content {
+  const shown = topicName(c);
+  const content = textContent(`${prefix}${shown}${suffix}`);
+  // In a private (business) chat the chat id is the customer's user id.
+  return { ...content, mention: { offset: prefix.length, length: Math.min(displayName(c).length, shown.length), userId: c.chat_id } };
+}
+
+export function infoCard(c: Customer): Content {
   const seen = new Date(c.created_at * 1000).toISOString().slice(0, 16).replace("T", " ");
-  return [
-    `👤 ${topicName(c)}`,
+  const details = [
     `ID: ${c.chat_id}`,
     `Language: ${c.language_code ?? "unknown"}`,
     `First seen: ${seen} UTC`,
   ].join("\n");
+  return withCustomerMention("👤 ", c, `\n${details}`);
 }
 
 /** Pin and alert are extras: failing them must not stop the customer's message. */
 async function announce(customer: Customer, threadId: number, deps: Deps): Promise<void> {
   const { config, repo, tg, log } = deps;
   try {
-    const card = await tg.send(config.teamGroupId, textContent(infoCard(customer)), { threadId });
+    const card = await sendWithMention(config.teamGroupId, infoCard(customer), { threadId }, deps);
     await repo.setInfoMessage(customer.id, card);
     await tg.pin(config.teamGroupId, card);
   } catch (e) {
     log("warn", "info_card_failed", { customer_id: customer.id, error: describeError(e) });
   }
-  await alertInternal(`🆕 New customer: ${topicName(customer)}\n${topicLink(config.teamGroupId, threadId)}`, deps);
+  await alertInternal(withCustomerMention("🆕 New customer: ", customer, `\n${topicLink(config.teamGroupId, threadId)}`), deps);
 }
 
 async function createTopic(customer: Customer, deps: Deps): Promise<number> {

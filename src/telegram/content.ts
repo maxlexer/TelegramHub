@@ -11,6 +11,12 @@ export interface Content {
   text: string | null;
   /** Set for media kinds only. We never download or upload bytes. */
   fileId: string | null;
+  /**
+   * Text kinds only: makes `text[offset, offset + length)` open this user's profile when tapped
+   * (a `text_mention` entity, the way to mention someone without a username). Offsets are
+   * UTF-16 code units, which is what Telegram and JS string indices both count.
+   */
+  mention?: { offset: number; length: number; userId: number };
 }
 
 export const TEXT_LIMIT = 4096;
