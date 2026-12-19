@@ -67,6 +67,19 @@ await check("Webhook", async () => {
   return `ok, ${info.pending_update_count} pending`;
 });
 
+await check("CRM", async () => {
+  if (!config.crm) return "off (CRM_INGEST_URL is empty)";
+  // An empty body is refused after the secret is accepted, so no card is created.
+  const res = await fetch(config.crm.url, {
+    method: "POST",
+    headers: { authorization: `Bearer ${config.crm.secret}`, "content-type": "application/json" },
+    body: "{}",
+  });
+  ensure(res.status !== 401, "the website rejected CRM_INGEST_SECRET, or has none set");
+  ensure(res.status === 400, `unexpected answer ${res.status}`);
+  return "the website accepts the secret";
+});
+
 if (process.argv.includes("--init") && failures === 0) {
   await alertInternal("✅ TelegramHub is connected.", deps);
   console.log("Sent a hello to the Internal topic.");

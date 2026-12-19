@@ -8,6 +8,7 @@
     "deploy": "wrangler deploy",
     "discover": "tsx --env-file=.env scripts/discover-ids.ts",
     "spike": "tsx --env-file=.env scripts/spikes.ts",
+    "crm:backfill": "tsx --env-file=.env scripts/backfill-crm.ts",
     "secrets:push": "tsx --env-file=.env scripts/push-secrets.ts",
     "webhook:set": "tsx --env-file=.env scripts/set-webhook.ts",
     "check": "tsx --env-file=.env scripts/check-setup.ts"

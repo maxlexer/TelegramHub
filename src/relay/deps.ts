@@ -1,4 +1,5 @@
 import type { Config } from "../config";
+import type { CrmPort } from "../crm";
 import type { Repo } from "../db/repo";
 import type { Logger } from "../log";
 import type { TelegramPort } from "../telegram/port";
@@ -9,6 +10,8 @@ export interface Deps {
   repo: Repo;
   tg: TelegramPort;
   log: Logger;
+  /** Absent when the CRM is not configured. */
+  crm?: CrmPort;
   /** Unix seconds. */
   now: () => number;
   sleep: (ms: number) => Promise<void>;

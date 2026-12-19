@@ -5,6 +5,7 @@
 - 2026-12-03: deployed LIVE to https://telegramhub.kittikuntep.workers.dev. Migration run by owner, webhook set, `npm run check` all green, Internal topic created. Spikes skipped by owner's decision: the acceptance checklist in `docs/owner-gates.md` is run in production instead.
 
 ## Decisions
+- Each relayed customer message is also sent to the academy website's CRM board (`src/crm.ts`; contract: website repo `docs/crm-ingest.md`). Off unless `CRM_INGEST_URL` and `CRM_INGEST_SECRET` are both set. Failures log `crm_failed` and never block the relay. `npm run crm:backfill` imports existing customers.
 - No second bot (owner). No disposable group either: production and testing share the group "All-Biz Tg CRM" (owner's decision, 2026-12-03).
 - `ALLOWED_CUSTOMER_IDS=*` and `TEAM_USER_IDS=*` from the start. The only customer filter is the Telegram Business > Chatbots chat selection on the owner account.
 - Ids: owner account (ALL-BIZ) `OWNER_USER_ID`; the developer (Ken) is the tester AND a group member/admin, so Ken counts as team as well as customer during tests.

@@ -1,9 +1,11 @@
+import { CrmError } from "../crm";
+import type { Customer } from "../db/repo";
 import { extractContent, withLabel, type Content } from "../telegram/content";
 import type { TgMessage } from "../telegram/schema";
 import { resolveConnection } from "./connection";
 import type { Deps } from "./deps";
 import { alertInternal } from "./internal";
-import { mirrorOrDrop, sendToTopic, topicName } from "./topics";
+import { mirrorOrDrop, sendToTopic, topicLink, topicName } from "./topics";
 
 export const FLOOD_LIMIT = 30;
 export const OWNER_PHONE_LABEL = "📱 Sent from owner's phone";
@@ -60,6 +62,31 @@ async function relayCustomerMessage(msg: TgMessage, content: Content, deps: Deps
     },
     now(),
   );
+  await sendToCrm(context.customer, msg, content, deps);
+}
+
+/**
+ * Puts the customer on the website's CRM board. Never fails the relay: a missed
+ * send is caught up by the customer's next message.
+ */
+async function sendToCrm(customer: Customer, msg: TgMessage, content: Content, deps: Deps): Promise<void> {
+  const { config, crm, log } = deps;
+  if (!crm) return;
+  const from = msg.from!;
+  try {
+    await crm({
+      telegramUserId: from.id,
+      firstName: from.first_name,
+      lastName: from.last_name ?? null,
+      username: from.username ?? null,
+      message: content.text,
+      messageAt: msg.date,
+      topicUrl: customer.thread_id === null ? null : topicLink(config.teamGroupId, customer.thread_id),
+    });
+  } catch (e) {
+    const error = e instanceof CrmError ? e.message : e instanceof Error ? e.name : "unknown";
+    log("warn", "crm_failed", { customer_id: customer.id, error });
+  }
 }
 
 /** The owner typing on their phone. Does not touch the 24 h window. */

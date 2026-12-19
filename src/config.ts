@@ -13,6 +13,8 @@ export interface Config {
   teamUserIds: number[] | "*";
   /** "*" = live. A list = test mode: every other customer is ignored and never stored. */
   allowedCustomerIds: number[] | "*";
+  /** The website's CRM board. Unset = customers are not sent anywhere. */
+  crm?: { url: string; secret: string };
 }
 
 const idList = z
@@ -22,6 +24,10 @@ const idList = z
   .transform((v) => (v === "*" ? ("*" as const) : v.split(",").map((s) => Number(s.trim()))));
 
 const secretToken = z.string().regex(/^[A-Za-z0-9_-]{32,256}$/, "must be 32-256 chars of A-Z a-z 0-9 _ -");
+
+/** A blank line in .env means "not set". */
+const optional = <T extends z.ZodType>(schema: T) =>
+  z.preprocess((v) => (typeof v === "string" ? v.trim() || undefined : v), schema.optional());
 
 const EnvSchema = z.object({
   BOT_TOKEN: z.string().regex(/^\d+:[A-Za-z0-9_-]{30,}$/, "does not look like a bot token"),
@@ -34,6 +40,13 @@ const EnvSchema = z.object({
   TEAM_USER_IDS: idList,
   // No default on purpose: a missing value must never mean "everyone".
   ALLOWED_CUSTOMER_IDS: idList,
+  CRM_INGEST_URL: optional(z.url({ protocol: /^https$/ })),
+  CRM_INGEST_SECRET: optional(z.string().min(32)),
+}).superRefine((env, ctx) => {
+  // One without the other is a mistake, not "off".
+  if (!env.CRM_INGEST_URL === !env.CRM_INGEST_SECRET) return;
+  const missing = env.CRM_INGEST_URL ? "CRM_INGEST_SECRET" : "CRM_INGEST_URL";
+  ctx.addIssue({ code: "custom", path: [missing], message: "set both CRM values or neither" });
 });
 
 export function parseConfig(env: unknown): Config {
@@ -55,5 +68,6 @@ export function parseConfig(env: unknown): Config {
     ownerUserId: e.OWNER_USER_ID,
     teamUserIds: e.TEAM_USER_IDS,
     allowedCustomerIds: e.ALLOWED_CUSTOMER_IDS,
+    crm: e.CRM_INGEST_URL && e.CRM_INGEST_SECRET ? { url: e.CRM_INGEST_URL, secret: e.CRM_INGEST_SECRET } : undefined,
   };
 }

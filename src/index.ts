@@ -1,4 +1,5 @@
 import { parseConfig } from "./config";
+import { createCrm } from "./crm";
 import { Repo } from "./db/repo";
 import { supabaseRpc } from "./db/supabase";
 import { runScheduled } from "./jobs/scheduled";
@@ -19,6 +20,7 @@ export function buildDeps(env: Env): Deps {
     config,
     repo: new Repo(budget.rpc(supabaseRpc(config.supabaseUrl, config.supabaseKey))),
     tg: budget.telegram(createTelegram(config.botToken)),
+    crm: config.crm && budget.crm(createCrm(config.crm.url, config.crm.secret)),
     budget,
     log: consoleLogger,
     now: () => Math.floor(Date.now() / 1000),
